@@ -1,0 +1,95 @@
+services:
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: web_principal
+    ports:
+      - "8080:8080"
+    volumes:
+      - web_content:/usr/share/nginx/html/uploads
+    networks:
+      infra_red:
+        ipv4_address: 172.20.0.10
+    mem_limit: 512m
+    cpus: "0.50"
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    container_name: db_postgres
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: "Admin123#"
+      POSTGRES_DB: usuarios_db
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      infra_red:
+        ipv4_address: 172.20.0.20
+    mem_limit: 512m
+    cpus: "0.75"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d usuarios_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db_backup:
+    image: postgres:16-alpine
+    container_name: backup_postgres
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: "Admin123#"
+    volumes:
+      - ./backups:/backups
+    networks:
+      infra_red:
+        ipv4_address: 172.20.0.30
+    mem_limit: 128m
+    cpus: "0.25"
+    command: >
+      sh -c '
+      while true; do
+        FECHA=$$(date +%Y%m%d_%H%M%S);
+        pg_dump -h db_postgres -U admin -d usuarios_db > /backups/usuarios_db_$$FECHA.sql;
+        echo "Backup generado: usuarios_db_$$FECHA.sql";
+        sleep 120;
+      done
+      '
+    restart: unless-stopped
+
+  ftp:
+    build:
+      context: ./ftp
+      dockerfile: Dockerfile
+    container_name: ftp_archivos
+    ports:
+      - "2121:2121"
+      - "21100-21110:21100-21110"
+    volumes:
+      - web_content:/home/ftpuser/ftp
+    networks:
+      infra_red:
+        ipv4_address: 172.20.0.40
+    mem_limit: 256m
+    cpus: "0.25"
+    restart: unless-stopped
+
+volumes:
+  db_data:
+    name: db_data
+  web_content:
+    name: web_content
+
+networks:
+  infra_red:
+    name: infra_red
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
